@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const DEFAULTS = { owner: 'avilescorderogabriel-web', repo: 'study-hub-data', branch: 'main' };
 const FILES = ['lists', 'tasks', 'weeks', 'library', 'equipment', 'regwatch', 'college', 'profdev'];
 const REQUIRED = ['lists', 'tasks', 'weeks'];
@@ -633,8 +633,10 @@ function viewSettings() {
       <div class="row">
         <button class="btn" data-action="reload">Reload from GitHub</button>
         <button class="btn" data-action="export-csv">Export tasks (CSV)</button>
+        <button class="btn" data-action="copy-token">Copy this device's token</button>
         <button class="btn danger" data-action="disconnect">Disconnect this device</button>
       </div>
+      <p class="muted small">Copy the token to connect another device with the same key. A separate token per device is safer: you can revoke one without touching the others.</p>
       <p class="muted small">Disconnect removes the token and the saved copy from this browser only. Your data stays in GitHub.</p>
     </section>
     <section class="card"><h2>How saving works</h2>
@@ -821,6 +823,26 @@ async function connect(form) {
   }
 }
 
+async function copyToken() {
+  const t = S.cfg && S.cfg.token;
+  if (!t) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { /* fall back below */ }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  S.banner = ok ? 'Token copied. Paste it on the other device, then clear your clipboard by copying something else.' : 'Could not copy automatically. Your browser blocked clipboard access.';
+  render();
+}
+
 function disconnect() {
   if (anyPending() && !confirm('Some changes are not saved to GitHub yet. Disconnect anyway and lose them?')) return;
   if (!anyPending() && !confirm('Remove the token and saved copy from this browser?')) return;
@@ -853,6 +875,7 @@ document.addEventListener('click', (e) => {
     case 'export-csv': exportCsv(); break;
     case 'reload': refreshAll(); break;
     case 'disconnect': disconnect(); break;
+    case 'copy-token': copyToken(); break;
     case 'dismiss-banner': S.banner = ''; render(); break;
     default: break;
   }
