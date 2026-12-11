@@ -5,11 +5,13 @@
  */
 'use strict';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const DEFAULTS = { owner: 'avilescorderogabriel-web', repo: 'study-hub-data', branch: 'main' };
 const FILES = ['lists', 'tasks', 'weeks', 'library', 'equipment', 'regwatch', 'college', 'profdev'];
 const REQUIRED = ['lists', 'tasks', 'weeks'];
-const COLLECTIONS = { tasks: { arr: 'tasks', id: 'id' } };
+const COLLECTIONS = { tasks: { arr: 'tasks', id: 'id' }, equipment: { arr: 'equipment', id: 'id' } };
+const SYSTEM_ORDER = ['Pretreatment', 'Water / WFI', 'Pure steam', 'Plant steam', 'Clean compressed air',
+  'Heating hot water (HVAC)', 'Chilled water (HVAC)', 'Domestic hot water (plumbing)'];
 const LS_CFG = 'studyhub.cfg.v1';
 const LS_CACHE = 'studyhub.cache.v1.';
 const LS_PENDING = 'studyhub.pending.v1';
@@ -28,6 +30,10 @@ const S = {
   taskArea: 'all',
   taskQuery: '',
   editing: null,
+  eqQuery: '',
+  eqSystem: 'all',
+  eqLearning: 'all',
+  viewingEq: null,
   banner: '',
   setupMsg: '',
   loadedAt: null,
@@ -297,6 +303,10 @@ const lists = () => (S.files.lists && S.files.lists.data.lists) || {};
 const tasks = () => (S.files.tasks && S.files.tasks.data.tasks) || [];
 const weeks = () => ((S.files.weeks && S.files.weeks.data.weeks) || []).slice().sort((a, b) => (a.weekOf < b.weekOf ? -1 : 1));
 const isOpen = (t) => t.status !== 'Done' && t.status !== 'Deferred';
+const equipment = () => (S.files.equipment && S.files.equipment.data.equipment) || [];
+const libraryDocs = () => (S.files.library && S.files.library.data.docs) || [];
+const short = (v) => String(v || '').split(' (')[0].trim();
+const slug = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const liveTasks = () => tasks().filter((t) => t.task && String(t.task).trim());
 
 function nextTaskId() {
@@ -331,10 +341,11 @@ function render() {
   if (S.view === 'setup') { app.innerHTML = viewSetup(); return; }
   app.innerHTML = header() + `<main class="main">${S.banner ? bannerHtml() : ''}${viewBody()}</main>` + modalHtml();
   if (S.view === 'tasks') renderTaskList();
+  if (S.view === 'equipment') renderEqList();
 }
 
 function header() {
-  const tabs = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['settings', 'Settings']];
+  const tabs = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['equipment', 'Equipment'], ['settings', 'Settings']];
   return `<header class="top">
     <div class="top-row">
       <div class="brand"><span class="logo">SH</span><span>Study Hub</span></div>
@@ -342,7 +353,7 @@ function header() {
     </div>
     <nav class="tabs">${tabs.map(([v, l]) =>
       `<button class="tab ${S.view === v ? 'active' : ''}" data-action="nav" data-view="${v}">${l}</button>`).join('')}
-      <span class="tab soon" title="Coming in the next versions">Library · Equipment · Primers · Reg Watch: next</span>
+      <span class="tab soon" title="Coming in the next versions">Library · Primers · Reg Watch: next</span>
     </nav>
   </header>`;
 }
@@ -353,6 +364,7 @@ function bannerHtml() {
 
 function viewBody() {
   if (S.view === 'tasks') return viewTasks();
+  if (S.view === 'equipment') return viewEquipment();
   if (S.view === 'settings') return viewSettings();
   return viewDashboard();
 }
@@ -489,6 +501,130 @@ function renderTaskList() {
   if (c) c.textContent = `${items.length} shown`;
 }
 
+function viewEquipment() {
+  const L = lists();
+  const systems = groupSystems(equipment()).map(([sys]) => sys);
+  const learn = L['Learning status'] || [];
+  return `<section class="toolbar">
+      <input id="eq-search" class="search" type="search" placeholder="Search equipment" value="${esc(S.eqQuery)}">
+      <select id="eq-system"><option value="all">All systems</option>${systems.map((x) => `<option ${S.eqSystem === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <select id="eq-learning"><option value="all">Any status</option>${learn.map((x) => `<option ${S.eqLearning === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    </section>
+    <p id="eq-count" class="muted small"></p>
+    <div id="eq-list"></div>`;
+}
+
+function groupSystems(items) {
+  const groups = new Map();
+  for (const e of items) {
+    const k = e.system || 'Other';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  const rank = (k) => { const i = SYSTEM_ORDER.indexOf(k); return i < 0 ? 99 : i; };
+  return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || (a[0] < b[0] ? -1 : 1));
+}
+
+function filteredEquipment() {
+  const q = S.eqQuery.trim().toLowerCase();
+  return equipment().filter((e) => {
+    if (S.eqSystem !== 'all' && e.system !== S.eqSystem) return false;
+    if (S.eqLearning !== 'all' && (e.learning || 'Not started') !== S.eqLearning) return false;
+    if (!q) return true;
+    return [e.id, e.type, e.system, e.maker, e.model, e.what, e.how, e.logic, e.specs, e.notes]
+      .join(' ').toLowerCase().includes(q);
+  });
+}
+
+function eqRow(e) {
+  const learning = e.learning || 'Not started';
+  const sub = [e.id, short(e.maker), short(e.model)].filter((x) => x && x !== 'TBD').join(' · ');
+  return `<li class="eq" data-action="open-eq" data-id="${esc(e.id)}">
+    <div class="eq-body"><div class="eq-title">${esc(e.type)}</div><div class="eq-sub">${esc(sub)}</div></div>
+    <span class="chip learn learn-${slug(learning)}">${esc(learning)}</span>
+  </li>`;
+}
+
+function renderEqList() {
+  const box = $('#eq-list');
+  if (!box) return;
+  const items = filteredEquipment();
+  const groups = groupSystems(items);
+  box.innerHTML = items.length
+    ? groups.map(([sys, arr]) => `<section class="eq-group"><h2>${esc(sys)} <span class="muted small">${arr.length}</span></h2>
+        <ul class="eqlist">${arr.map(eqRow).join('')}</ul></section>`).join('')
+    : '<p class="empty muted">No equipment matches.</p>';
+  const c = $('#eq-count');
+  const known = equipment().filter((e) => e.learning === 'Can explain' || e.learning === 'Can troubleshoot').length;
+  if (c) c.textContent = `${items.length} shown · you can explain ${known} of ${equipment().length}`;
+}
+
+function refsHtml(refs) {
+  const docs = new Map(libraryDocs().map((d) => [d.id, d]));
+  const parts = String(refs || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return '<span class="muted">None yet</span>';
+  return `<ul class="refs">${parts.map((id) => {
+    const d = docs.get(id);
+    if (!d) return `<li>${esc(id)}</li>`;
+    const label = `<strong>${esc(d.id)}</strong> ${esc(d.title)}`;
+    const status = d.status && d.status !== 'Not started' ? ` <span class="chip">${esc(d.status)}</span>` : '';
+    return `<li>${d.link ? `<a href="${esc(d.link)}" target="_blank" rel="noopener">${label}</a>` : label}${status}</li>`;
+  }).join('')}</ul>`;
+}
+
+function eqModalHtml() {
+  const e = equipment().find((x) => x.id === S.viewingEq);
+  if (!e) return '';
+  const L = lists();
+  const sec = (label, val) => (val ? `<dt>${label}</dt><dd>${esc(val)}</dd>` : '');
+  return `<div class="modal-bg" data-action="modal-bg">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-label="${esc(e.type)}">
+      <form id="eq-form" class="form" data-id="${esc(e.id)}">
+        <div class="modal-head"><h2>${esc(e.id)} <span class="muted small">${esc(e.system)}</span></h2><button type="button" class="link" data-action="close-modal">Close</button></div>
+        <h3 class="eq-h">${esc(e.type)}</h3>
+        <p class="muted eq-mm">${esc(e.maker)}${e.model ? ` · ${esc(e.model)}` : ''}</p>
+        <div class="grid2">
+          <label>Learning status<select name="learning">${opt(L['Learning status'] || [], e.learning || 'Not started')}</select></label>
+          <label>Last studied<input name="lastStudied" type="date" value="${esc(e.lastStudied)}"></label>
+        </div>
+        <dl class="eq-detail">
+          ${sec('What it does', e.what)}
+          ${sec('How it works', e.how)}
+          ${sec('Control logic', e.logic)}
+          ${sec('Specs and what to look for', e.specs)}
+          ${sec('Typical system class', e.typicalClass)}
+          ${sec('Codes and standards', e.codes)}
+          ${sec('Questions to answer', e.questions)}
+          <dt>Library</dt><dd>${refsHtml(e.refs)}</dd>
+        </dl>
+        <label>Your notes<textarea name="notes" rows="4" placeholder="What you learned on the walkdown, answers to the questions">${esc(e.notes)}</textarea></label>
+        <div class="row end">
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-action="close-modal">Cancel</button>
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>`;
+}
+
+function saveEqForm(form) {
+  const fd = new FormData(form);
+  const e = equipment().find((x) => x.id === form.dataset.id);
+  if (!e) return;
+  const learning = String(fd.get('learning') || 'Not started');
+  let lastStudied = String(fd.get('lastStudied') || '');
+  const notes = String(fd.get('notes') || '').trim();
+  if (learning !== (e.learning || 'Not started') && lastStudied === (e.lastStudied || '')) lastStudied = todayStr();
+  if (learning === (e.learning || 'Not started') && lastStudied === (e.lastStudied || '') && notes === (e.notes || '')) {
+    S.viewingEq = null; render(); return;
+  }
+  Object.assign(e, { learning, lastStudied, notes });
+  markChanged('equipment', e.id);
+  S.viewingEq = null;
+  render();
+}
+
 function viewSettings() {
   const c = S.cfg || {};
   return `<section class="card"><h2>Connection</h2>
@@ -548,6 +684,7 @@ function opt(list, val) {
 }
 
 function modalHtml() {
+  if (S.viewingEq) return eqModalHtml();
   if (!S.editing) return '';
   const L = lists();
   const isNew = S.editing === 'new';
@@ -704,12 +841,13 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   const a = el.dataset.action;
   if (a === 'done') return;
-  if (a === 'modal-bg') { if (e.target === el) { S.editing = null; render(); } return; }
+  if (a === 'modal-bg') { if (e.target === el) { S.editing = null; S.viewingEq = null; render(); } return; }
   switch (a) {
-    case 'nav': S.view = el.dataset.view; S.editing = null; render(); window.scrollTo(0, 0); break;
+    case 'nav': S.view = el.dataset.view; S.editing = null; S.viewingEq = null; render(); window.scrollTo(0, 0); break;
+    case 'open-eq': S.viewingEq = el.dataset.id; render(); break;
     case 'open-task': S.editing = el.dataset.id; render(); break;
     case 'new-task': S.editing = 'new'; render(); break;
-    case 'close-modal': S.editing = null; render(); break;
+    case 'close-modal': S.editing = null; S.viewingEq = null; render(); break;
     case 'delete-task': { const f = $('#task-form'); if (f) deleteTask(f.dataset.id); break; }
     case 'roll-overdue': rollOverdue(); break;
     case 'export-csv': exportCsv(); break;
@@ -725,20 +863,24 @@ document.addEventListener('change', (e) => {
   if (el.dataset && el.dataset.action === 'done') { setTaskDone(el.dataset.id, el.checked); return; }
   if (el.id === 'task-filter') { S.taskFilter = el.value; renderTaskList(); }
   if (el.id === 'task-area') { S.taskArea = el.value; renderTaskList(); }
+  if (el.id === 'eq-system') { S.eqSystem = el.value; renderEqList(); }
+  if (el.id === 'eq-learning') { S.eqLearning = el.value; renderEqList(); }
 });
 
 document.addEventListener('input', (e) => {
   if (e.target.id === 'task-search') { S.taskQuery = e.target.value; renderTaskList(); }
+  if (e.target.id === 'eq-search') { S.eqQuery = e.target.value; renderEqList(); }
 });
 
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   if (e.target.id === 'task-form') saveTaskForm(e.target);
   if (e.target.id === 'setup-form') connect(e.target);
+  if (e.target.id === 'eq-form') saveEqForm(e.target);
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && S.editing) { S.editing = null; render(); }
+  if (e.key === 'Escape' && (S.editing || S.viewingEq)) { S.editing = null; S.viewingEq = null; render(); }
 });
 
 window.addEventListener('beforeunload', (e) => {
