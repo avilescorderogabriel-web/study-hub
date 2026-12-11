@@ -212,3 +212,5 @@ summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 .eq-detail dd { margin: 4px 0 0; line-height: 1.5; }
 .refs { margin: 0; padding-left: 18px; }
 .refs li { margin-bottom: 4px; }
+
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }

@@ -5,11 +5,11 @@
  */
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const DEFAULTS = { owner: 'avilescorderogabriel-web', repo: 'study-hub-data', branch: 'main' };
 const FILES = ['lists', 'tasks', 'weeks', 'library', 'equipment', 'regwatch', 'college', 'profdev'];
 const REQUIRED = ['lists', 'tasks', 'weeks'];
-const COLLECTIONS = { tasks: { arr: 'tasks', id: 'id' }, equipment: { arr: 'equipment', id: 'id' } };
+const COLLECTIONS = { tasks: { arr: 'tasks', id: 'id' }, equipment: { arr: 'equipment', id: 'id' }, library: { arr: 'docs', id: 'id' } };
 const SYSTEM_ORDER = ['Pretreatment', 'Water / WFI', 'Pure steam', 'Plant steam', 'Clean compressed air',
   'Facility water', 'Heating hot water (HVAC)', 'Chilled water (HVAC)', 'Domestic hot water (plumbing)'];
 const LS_CFG = 'studyhub.cfg.v1';
@@ -34,6 +34,11 @@ const S = {
   eqSystem: 'all',
   eqLearning: 'all',
   viewingEq: null,
+  libQuery: '',
+  libWeek: 'all',
+  libStatus: 'all',
+  libAccess: 'all',
+  viewingDoc: null,
   banner: '',
   setupMsg: '',
   loadedAt: null,
@@ -342,10 +347,11 @@ function render() {
   app.innerHTML = header() + `<main class="main">${S.banner ? bannerHtml() : ''}${viewBody()}</main>` + modalHtml();
   if (S.view === 'tasks') renderTaskList();
   if (S.view === 'equipment') renderEqList();
+  if (S.view === 'library') renderDocList();
 }
 
 function header() {
-  const tabs = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['equipment', 'Equipment'], ['settings', 'Settings']];
+  const tabs = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['library', 'Library'], ['equipment', 'Equipment'], ['settings', 'Settings']];
   return `<header class="top">
     <div class="top-row">
       <div class="brand"><span class="logo">SH</span><span>Study Hub</span></div>
@@ -353,7 +359,7 @@ function header() {
     </div>
     <nav class="tabs">${tabs.map(([v, l]) =>
       `<button class="tab ${S.view === v ? 'active' : ''}" data-action="nav" data-view="${v}">${l}</button>`).join('')}
-      <span class="tab soon" title="Coming in the next versions">Library · Primers · Reg Watch: next</span>
+      <span class="tab soon" title="Coming in the next versions">Primers · Reg Watch: next</span>
     </nav>
   </header>`;
 }
@@ -365,6 +371,7 @@ function bannerHtml() {
 function viewBody() {
   if (S.view === 'tasks') return viewTasks();
   if (S.view === 'equipment') return viewEquipment();
+  if (S.view === 'library') return viewLibrary();
   if (S.view === 'settings') return viewSettings();
   return viewDashboard();
 }
@@ -625,6 +632,209 @@ function saveEqForm(form) {
   render();
 }
 
+
+/* ---------------------------------------------------------------- library */
+function safeUrl(u) {
+  return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+}
+const isRead = (d) => d.status === 'Read' || d.status === 'Studied';
+
+function weekLabel(n) {
+  const w = weeks().find((x) => Number(x.wk) === Number(n));
+  return w ? `Week ${n} · ${fmtDate(w.weekOf)}` : `Week ${n}`;
+}
+
+function viewLibrary() {
+  const L = lists();
+  const ws = weeks();
+  const statuses = L['Read status'] || [];
+  const access = L.Access || [];
+  const cw = currentWeek();
+  const docs = libraryDocs();
+  const read = docs.filter(isRead).length;
+  return `<section class="toolbar">
+      <input id="doc-search" class="search" type="search" placeholder="Search titles, issuers, topics, notes" value="${esc(S.libQuery)}">
+      <button class="btn primary" data-action="new-doc">+ Add document</button>
+    </section>
+    <section class="toolbar secondary">
+      <select id="doc-week">
+        <option value="all" ${S.libWeek === 'all' ? 'selected' : ''}>All weeks</option>
+        ${cw ? `<option value="current" ${S.libWeek === 'current' ? 'selected' : ''}>This week (${esc(cw.w.wk)})</option>` : ''}
+        ${ws.map((w) => `<option value="${esc(w.wk)}" ${String(S.libWeek) === String(w.wk) ? 'selected' : ''}>Week ${esc(w.wk)}</option>`).join('')}
+        <option value="none" ${S.libWeek === 'none' ? 'selected' : ''}>Unscheduled</option>
+      </select>
+      <select id="doc-status">
+        <option value="all" ${S.libStatus === 'all' ? 'selected' : ''}>Any status</option>
+        <option value="unread" ${S.libStatus === 'unread' ? 'selected' : ''}>Still to read</option>
+        ${statuses.map((x) => `<option ${S.libStatus === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      </select>
+      <select id="doc-access">
+        <option value="all" ${S.libAccess === 'all' ? 'selected' : ''}>Any access</option>
+        ${access.map((x) => `<option ${S.libAccess === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      </select>
+    </section>
+    <p class="muted small">Read ${read} of ${docs.length}. The hub keeps your reading list, links and notes. The documents themselves stay at their source: public links open the original, paid standards come from the publisher or PSU Libraries, and GRAM documents stay in GRAM's QMS.</p>
+    <p id="doc-count" class="muted small"></p>
+    <div id="doc-list"></div>`;
+}
+
+function filteredDocs() {
+  const q = S.libQuery.trim().toLowerCase();
+  const cw = currentWeek();
+  return libraryDocs().filter((d) => {
+    const wk = d.planWeek == null || d.planWeek === '' ? null : Number(d.planWeek);
+    if (S.libWeek === 'none' && wk !== null) return false;
+    if (S.libWeek === 'current' && (!cw || wk !== Number(cw.w.wk))) return false;
+    if (S.libWeek !== 'all' && S.libWeek !== 'none' && S.libWeek !== 'current' && wk !== Number(S.libWeek)) return false;
+    const st = d.status || 'Not started';
+    if (S.libStatus === 'unread' && isRead(d)) return false;
+    if (S.libStatus !== 'all' && S.libStatus !== 'unread' && st !== S.libStatus) return false;
+    if (S.libAccess !== 'all' && d.access !== S.libAccess) return false;
+    if (!q) return true;
+    return [d.id, d.title, d.issuer, d.type, d.topic, d.why, d.focus, d.takeaways, d.related].join(' ').toLowerCase().includes(q);
+  });
+}
+
+function docChip(status) {
+  const st = status || 'Not started';
+  const cls = st === 'Read' || st === 'Studied' ? 'learn-can-explain' : st === 'Skimmed' ? 'learn-walked-down' : 'learn-not-started';
+  return `<span class="chip learn ${cls}">${esc(st)}</span>`;
+}
+
+function docRow(d) {
+  const sub = [d.id, d.issuer, d.type, d.access].filter(Boolean).join(' · ');
+  return `<li class="eq" data-action="open-doc" data-id="${esc(d.id)}">
+    <div class="eq-body"><div class="eq-title">${d.priority === 'High' && !isRead(d) ? '<span class="chip hi">High</span> ' : ''}${esc(d.title)}</div><div class="eq-sub">${esc(sub)}</div></div>
+    ${docChip(d.status)}
+  </li>`;
+}
+
+function renderDocList() {
+  const box = $('#doc-list');
+  if (!box) return;
+  const items = filteredDocs();
+  const pr = { High: 0, Medium: 1, Low: 2 };
+  const groups = new Map();
+  for (const d of items) {
+    const k = d.planWeek == null || d.planWeek === '' ? 999 : Number(d.planWeek);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(d);
+  }
+  const keys = [...groups.keys()].sort((a, b) => a - b);
+  box.innerHTML = items.length ? keys.map((k) => {
+    const arr = groups.get(k).sort((a, b) => (pr[a.priority] ?? 3) - (pr[b.priority] ?? 3) || (a.id < b.id ? -1 : 1));
+    const done = arr.filter(isRead).length;
+    return `<section class="eq-group"><h2>${k === 999 ? 'Unscheduled' : esc(weekLabel(k))} <span class="muted small">${done}/${arr.length} read</span></h2>
+      <ul class="eqlist">${arr.map(docRow).join('')}</ul></section>`;
+  }).join('') : '<p class="empty muted">No documents match.</p>';
+  const c = $('#doc-count');
+  if (c) c.textContent = `${items.length} shown`;
+}
+
+function nextDocId() {
+  let max = 0;
+  for (const d of libraryDocs()) {
+    const m = /^D-(\d+)$/.exec(d.id || '');
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `D-${String(max + 1).padStart(3, '0')}`;
+}
+
+function docModalHtml() {
+  const L = lists();
+  const isNew = S.viewingDoc === 'new';
+  const d = isNew
+    ? { id: nextDocId(), title: '', status: 'Not started', planWeek: '', priority: 'Medium', access: 'Free', link: '', issuer: '', type: 'Other', edition: '', topic: '', why: '', focus: '', dateRead: '', takeaways: '', related: '' }
+    : libraryDocs().find((x) => x.id === S.viewingDoc);
+  if (!d) return '';
+  const url = safeUrl(d.link);
+  const sec = (label, val) => (val ? `<dt>${label}</dt><dd>${esc(val)}</dd>` : '');
+  const weekOpts = `<option value="" ${d.planWeek == null || d.planWeek === '' ? 'selected' : ''}>Unscheduled</option>` +
+    weeks().map((w) => `<option value="${esc(w.wk)}" ${String(d.planWeek) === String(w.wk) ? 'selected' : ''}>Week ${esc(w.wk)}</option>`).join('');
+  const gram = d.access === 'GRAM QMS' || d.access === 'Ask GRAM';
+  return `<div class="modal-bg" data-action="modal-bg">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-label="${esc(d.title || 'New document')}">
+      <form id="doc-form" class="form" data-id="${esc(d.id)}" data-new="${isNew ? '1' : ''}">
+        <div class="modal-head"><h2>${esc(d.id)} <span class="muted small">${esc(d.topic)}</span></h2><button type="button" class="link" data-action="close-modal">Close</button></div>
+        ${isNew ? '' : `<h3 class="eq-h">${esc(d.title)}</h3>
+        <p class="muted eq-mm">${esc([d.issuer, d.type, d.edition].filter(Boolean).join(' · '))}</p>
+        <div class="row">${url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open document</a>` : ''}
+          <span class="chip">${esc(d.access)}</span></div>
+        ${gram ? '<p class="muted small">This one lives in GRAM&#39;s document system. Read it there and keep only your own takeaways here, nothing copied from it.</p>' : ''}
+        <dl class="eq-detail">
+          ${sec('Why read it', d.why)}
+          ${sec('Focus on', d.focus)}
+          ${sec('Related', d.related)}
+        </dl>`}
+        <div class="grid2">
+          <label>Status<select name="status">${opt(L['Read status'] || [], d.status || 'Not started')}</select></label>
+          <label>Week<select name="planWeek">${weekOpts}</select></label>
+          <label>Priority<select name="priority">${opt(L.Priority || [], d.priority)}</select></label>
+          <label>Date read<input name="dateRead" type="date" value="${esc(d.dateRead)}"></label>
+        </div>
+        <label>Your takeaways<textarea name="takeaways" rows="4" placeholder="What mattered, what to apply at GRAM, questions it raised">${esc(d.takeaways)}</textarea></label>
+        <details ${isNew ? 'open' : ''}><summary>${isNew ? 'Document details' : 'Edit details'}</summary>
+          <label>Title<input name="title" value="${esc(d.title)}" ${isNew ? 'required' : ''}></label>
+          <label>Link<input name="link" type="url" value="${esc(d.link)}" placeholder="https://..."></label>
+          <div class="grid2">
+            <label>Issuer<input name="issuer" value="${esc(d.issuer)}"></label>
+            <label>Type<select name="type">${opt(L['Doc type'] || [], d.type)}</select></label>
+            <label>Access<select name="access">${opt(L.Access || [], d.access)}</select></label>
+            <label>Edition<input name="edition" value="${esc(d.edition)}"></label>
+            <label>Topic<input name="topic" value="${esc(d.topic)}"></label>
+            <label>Related<input name="related" value="${esc(d.related)}" placeholder="EQ-04, T-012"></label>
+          </div>
+          <label>Why read it<textarea name="why" rows="2">${esc(d.why)}</textarea></label>
+          <label>Focus on<textarea name="focus" rows="2">${esc(d.focus)}</textarea></label>
+        </details>
+        <div class="row end">
+          ${isNew ? '' : '<button type="button" class="btn danger" data-action="delete-doc">Delete</button>'}
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-action="close-modal">Cancel</button>
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>`;
+}
+
+function saveDocForm(form) {
+  const fd = new FormData(form);
+  const id = form.dataset.id;
+  const isNew = form.dataset.new === '1';
+  const get = (k) => String(fd.get(k) == null ? '' : fd.get(k)).trim();
+  const rec = {};
+  for (const k of ['title', 'status', 'priority', 'dateRead', 'takeaways', 'link', 'issuer', 'type', 'access', 'edition', 'topic', 'related', 'why', 'focus']) rec[k] = get(k);
+  const pw = get('planWeek');
+  rec.planWeek = pw === '' ? null : Number(pw);
+  if (!rec.title) { alert('Give the document a title.'); return; }
+  if ((rec.status === 'Read' || rec.status === 'Studied') && !rec.dateRead) rec.dateRead = todayStr();
+  const docs = libraryDocs();
+  if (isNew) {
+    if (!S.files.library) return;
+    const newId = docs.some((x) => x.id === id) ? nextDocId() : id;
+    docs.push({ id: newId, ...rec });
+    markChanged('library', newId);
+  } else {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return;
+    Object.assign(d, rec);
+    markChanged('library', id);
+  }
+  S.viewingDoc = null;
+  render();
+}
+
+function deleteDoc(id) {
+  if (!confirm('Delete this document from your library? You can recover it from the repo history.')) return;
+  const docs = libraryDocs();
+  const i = docs.findIndex((x) => x.id === id);
+  if (i >= 0) docs.splice(i, 1);
+  markChanged('library', id, true);
+  S.viewingDoc = null;
+  render();
+}
+
 function viewSettings() {
   const c = S.cfg || {};
   return `<section class="card"><h2>Connection</h2>
@@ -687,6 +897,7 @@ function opt(list, val) {
 
 function modalHtml() {
   if (S.viewingEq) return eqModalHtml();
+  if (S.viewingDoc) return docModalHtml();
   if (!S.editing) return '';
   const L = lists();
   const isNew = S.editing === 'new';
@@ -857,19 +1068,24 @@ function disconnect() {
   render();
 }
 
+function closeModals() { S.editing = null; S.viewingEq = null; S.viewingDoc = null; }
+
 /* ---------------------------------------------------------------- events */
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const a = el.dataset.action;
   if (a === 'done') return;
-  if (a === 'modal-bg') { if (e.target === el) { S.editing = null; S.viewingEq = null; render(); } return; }
+  if (a === 'modal-bg') { if (e.target === el) { closeModals(); render(); } return; }
   switch (a) {
-    case 'nav': S.view = el.dataset.view; S.editing = null; S.viewingEq = null; render(); window.scrollTo(0, 0); break;
+    case 'nav': S.view = el.dataset.view; closeModals(); render(); window.scrollTo(0, 0); break;
+    case 'open-doc': S.viewingDoc = el.dataset.id; render(); break;
+    case 'new-doc': S.viewingDoc = 'new'; render(); break;
+    case 'delete-doc': { const f = $('#doc-form'); if (f) deleteDoc(f.dataset.id); break; }
     case 'open-eq': S.viewingEq = el.dataset.id; render(); break;
     case 'open-task': S.editing = el.dataset.id; render(); break;
     case 'new-task': S.editing = 'new'; render(); break;
-    case 'close-modal': S.editing = null; S.viewingEq = null; render(); break;
+    case 'close-modal': closeModals(); render(); break;
     case 'delete-task': { const f = $('#task-form'); if (f) deleteTask(f.dataset.id); break; }
     case 'roll-overdue': rollOverdue(); break;
     case 'export-csv': exportCsv(); break;
@@ -888,11 +1104,15 @@ document.addEventListener('change', (e) => {
   if (el.id === 'task-area') { S.taskArea = el.value; renderTaskList(); }
   if (el.id === 'eq-system') { S.eqSystem = el.value; renderEqList(); }
   if (el.id === 'eq-learning') { S.eqLearning = el.value; renderEqList(); }
+  if (el.id === 'doc-week') { S.libWeek = el.value; renderDocList(); }
+  if (el.id === 'doc-status') { S.libStatus = el.value; renderDocList(); }
+  if (el.id === 'doc-access') { S.libAccess = el.value; renderDocList(); }
 });
 
 document.addEventListener('input', (e) => {
   if (e.target.id === 'task-search') { S.taskQuery = e.target.value; renderTaskList(); }
   if (e.target.id === 'eq-search') { S.eqQuery = e.target.value; renderEqList(); }
+  if (e.target.id === 'doc-search') { S.libQuery = e.target.value; renderDocList(); }
 });
 
 document.addEventListener('submit', (e) => {
@@ -900,10 +1120,11 @@ document.addEventListener('submit', (e) => {
   if (e.target.id === 'task-form') saveTaskForm(e.target);
   if (e.target.id === 'setup-form') connect(e.target);
   if (e.target.id === 'eq-form') saveEqForm(e.target);
+  if (e.target.id === 'doc-form') saveDocForm(e.target);
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (S.editing || S.viewingEq)) { S.editing = null; S.viewingEq = null; render(); }
+  if (e.key === 'Escape' && (S.editing || S.viewingEq || S.viewingDoc)) { closeModals(); render(); }
 });
 
 window.addEventListener('beforeunload', (e) => {
