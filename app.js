@@ -11,7 +11,7 @@ const FILES = ['lists', 'tasks', 'weeks', 'library', 'equipment', 'regwatch', 'c
 const REQUIRED = ['lists', 'tasks', 'weeks'];
 const COLLECTIONS = { tasks: { arr: 'tasks', id: 'id' }, equipment: { arr: 'equipment', id: 'id' } };
 const SYSTEM_ORDER = ['Pretreatment', 'Water / WFI', 'Pure steam', 'Plant steam', 'Clean compressed air',
-  'Heating hot water (HVAC)', 'Chilled water (HVAC)', 'Domestic hot water (plumbing)'];
+  'Facility water', 'Heating hot water (HVAC)', 'Chilled water (HVAC)', 'Domestic hot water (plumbing)'];
 const LS_CFG = 'studyhub.cfg.v1';
 const LS_CACHE = 'studyhub.cache.v1.';
 const LS_PENDING = 'studyhub.pending.v1';
