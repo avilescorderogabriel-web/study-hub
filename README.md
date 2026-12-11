@@ -31,3 +31,8 @@ through the GitHub API, so this public repo contains nothing personal.
 4. Set an expiration (one year works) and generate.
 
 Revoke a token at any time on that same page.
+
+## Publishing
+
+`main` and `gh-pages` hold the same code. Push to both (`git push origin main main:gh-pages`) so the
+site updates whichever branch Pages is set to serve.
